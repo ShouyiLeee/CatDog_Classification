@@ -1,0 +1,90 @@
+version: "3.9"
+
+services:
+  # FastAPI serving layer
+  fastapi:
+    build:
+      context: .
+      dockerfile: serving/fastapi/Dockerfile
+    container_name: catdog-fastapi
+    ports:
+      - "8000:8000"
+    environment:
+      - MODEL_PATH=/app/models/exported/model.pt
+      - MODEL_VERSION=1.0.0
+      - DEVICE=cpu
+      - USE_TORCHSERVE=false
+      - ENABLE_METRICS=true
+    volumes:
+      - ./models/exported:/app/models/exported:ro
+    depends_on:
+      torchserve:
+        condition: service_healthy
+    restart: unless-stopped
+    networks:
+      - catdog-net
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/api/v1/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 15s
+
+  # TorchServe model server
+  torchserve:
+    build:
+      context: .
+      dockerfile: serving/torchserve/Dockerfile
+    container_name: catdog-torchserve
+    ports:
+      - "8080:8080"
+      - "8081:8081"
+      - "8082:8082"
+    volumes:
+      - ./serving/torchserve/model_store:/home/model-server/model-store
+    restart: unless-stopped
+    networks:
+      - catdog-net
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8081/models"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 30s
+
+  # Prometheus monitoring
+  prometheus:
+    image: prom/prometheus:v2.47.0
+    container_name: catdog-prometheus
+    ports:
+      - "9090:9090"
+    volumes:
+      - ./monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+    command:
+      - "--config.file=/etc/prometheus/prometheus.yml"
+      - "--storage.tsdb.path=/prometheus"
+    restart: unless-stopped
+    networks:
+      - catdog-net
+
+  # Grafana dashboard
+  grafana:
+    image: grafana/grafana:10.2.0
+    container_name: catdog-grafana
+    ports:
+      - "3000:3000"
+    environment:
+      - GF_SECURITY_ADMIN_PASSWORD=admin
+      - GF_SECURITY_ADMIN_USER=admin
+    volumes:
+      - grafana_data:/var/lib/grafana
+    restart: unless-stopped
+    networks:
+      - catdog-net
+
+networks:
+  catdog-net:
+    driver: bridge
+
+volumes:
+  grafana_data:
